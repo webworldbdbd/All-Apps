@@ -33,7 +33,6 @@ jobs:
           fi
           dir="${f%/app/src/main/java/*}"
           echo "Project folder: $dir"
-          ls -A "$dir"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
@@ -46,8 +45,19 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build release APK
+        shell: bash
         working-directory: ${{ steps.find.outputs.dir }}
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: SHOW ERRORS ONLY
+        if: failure()
+        shell: bash
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          echo "=========== COMPILE ERRORS ==========="
+          grep -E "^e: " build.log | sed 's#file:///[^ ]*/sarpai/##' | head -60 || true
+          echo "=========== WHAT WENT WRONG ==========="
+          grep -A3 "What went wrong" build.log | head -12 || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
