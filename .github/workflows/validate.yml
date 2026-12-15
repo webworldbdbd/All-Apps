@@ -31,6 +31,16 @@ jobs:
           g++ --version
           bash Tests/run_tests.sh
 
+  audio-tests:
+    name: Generated audio tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s Tools/audio -p "test_audio.py" -v
+
   gis-tools-tests:
     name: GIS tools tests
     runs-on: ubuntu-latest
@@ -40,3 +50,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m unittest discover -s Tools/gis/tests -v
+
