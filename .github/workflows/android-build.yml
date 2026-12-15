@@ -1,0 +1,93 @@
+name: Android APK Build (self-hosted Unreal runner)
+
+# IMPORTANT
+# GitHub-hosted runners do NOT have Unreal Engine installed, and the engine cannot be
+# downloaded there without an Epic licence and a very large install. This workflow
+# therefore needs a SELF-HOSTED Windows runner that already has:
+#   - Unreal Engine 5.7 (Epic Games Launcher install or source build)
+#   - Visual Studio 2022 with "Game development with C++" workload
+#   - Android SDK / NDK r27c / JDK 21 (installed once with Engine\Extras\Android\SetupAndroid.bat or Android Studio)
+# Runner labels required: self-hosted, windows, unreal
+# Repository variable required: UE_ROOT  (for example C:\Program Files\Epic Games\UE_5.7)
+#
+# STATUS: written but not executed yet. Expect to adjust it after the first real run.
+# Before running it: create Content/SARP/Maps/L_Bootstrap.umap in the editor (Scripts/CreateBootstrapMap.py) and commit it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Build configuration"
+        required: true
+        default: "Development"
+        type: choice
+        options:
+          - Development
+          - Shipping
+
+jobs:
+  build-android:
+    runs-on: [self-hosted, windows, unreal]
+    timeout-minutes: 240
+    env:
+      UE_ROOT: ${{ vars.UE_ROOT }}
+      BUILD_CONFIG: ${{ inputs.configuration }}
+    steps:
+      - name: Checkout (with Git LFS)
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Check build environment
+        shell: powershell
+        run: |
+          if (-not $env:UE_ROOT) { throw "Repository variable UE_ROOT is not set." }
+          $uat = Join-Path $env:UE_ROOT "Engine\Build\BatchFiles\RunUAT.bat"
+          if (-not (Test-Path $uat)) { throw "RunUAT.bat not found at $uat" }
+          Write-Host "Unreal Engine root : $env:UE_ROOT"
+          Write-Host "ANDROID_HOME       : $env:ANDROID_HOME"
+          Write-Host "NDK_ROOT           : $env:NDK_ROOT"
+          Write-Host "JAVA_HOME          : $env:JAVA_HOME"
+          if (-not (Test-Path "Content\SARP\Maps\L_Bootstrap.umap")) {
+            throw "Content\SARP\Maps\L_Bootstrap.umap is missing. Create it with Scripts\CreateBootstrapMap.py in the editor and commit it."
+          }
+
+      - name: Build, cook and package Android (ASTC)
+        shell: powershell
+        run: |
+          $uat = Join-Path $env:UE_ROOT "Engine\Build\BatchFiles\RunUAT.bat"
+          $project = Join-Path $env:GITHUB_WORKSPACE "SARP_CITY.uproject"
+          $archive = Join-Path $env:GITHUB_WORKSPACE "Build\Out"
+          & $uat BuildCookRun `
+            "-project=$project" `
+            -platform=Android `
+            -cookflavor=ASTC `
+            "-clientconfig=$env:BUILD_CONFIG" `
+            -build -cook -allmaps -stage -pak -package -archive `
+            "-archivedirectory=$archive" `
+            -noP4 -utf8output -unattended
+          if ($LASTEXITCODE -ne 0) { throw "RunUAT BuildCookRun failed with exit code $LASTEXITCODE" }
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SARP_CITY-android-${{ inputs.configuration }}
+          path: Build/Out/**/*.apk
+          if-no-files-found: error
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ inputs.configuration }}
+          path: |
+            Saved/Logs/**
+            Saved/Cooked/**/*.log
+          if-no-files-found: warn
+
+      - name: Report failure
+        if: failure()
+        shell: powershell
+        run: |
+          "### Android build FAILED" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          "Download the 'build-logs-*' artifact and search for 'error' / 'Error:'. Common causes: Android SDK/NDK/JDK not set up, missing L_Bootstrap map, C++ compile error." | Out-File -Append $env:GITHUB_STEP_SUMMARY
